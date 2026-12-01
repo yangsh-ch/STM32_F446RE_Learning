@@ -127,7 +127,12 @@ python Phase2_AttitudeSensing/07_SPI_DMA/tools/frame_timing.py <raw.csv>
 | busy | BUSY HIGH 的長度；分成一般的一圈（1 幀）和換頁那一圈（2 幀） |
 | i2c | 這一圈第一個到最後一個 SCL 邊緣（包含等 IMU 資料的讀取） |
 | SPI end - BUSY fall | BUSY 變 LOW 之後 SPI 還送了多久 |
+| data start -> BUSY fall | 最後一幀的資料 CS 下降緣 → BUSY 變 LOW |
+| byte gap (data／6 commands) | 相鄰兩個 byte 第一個 SCLK 上升緣的間隔（中位數、離中位數 0.1 µs 內的比例、超過 2 倍中位數的比例、平均） |
+| 1-byte window | 一個 CS 只送一個 byte 時（A）：CS 下降緣 → 第一個 clock、最後一個 clock → CS 上升緣、CS 拉高的時間 |
 | latency／page sent | TOUCH 上升緣 → 換頁後第一幀的開始／結束 |
+| waiting: TOUCH -> BUSY rise | 在等待中碰到：TOUCH 上升緣 → 主迴圈醒來（BUSY 變 HIGH） |
+| busy: BUSY LOW between passes／next BUSY rise -> CS | 在忙碌中碰到：這一圈結束到下一圈開始 BUSY LOW 多久；下一圈 BUSY 變 HIGH → 第一個 CS 下降緣 |
 
 ## 🛠 編譯與燒錄
 
