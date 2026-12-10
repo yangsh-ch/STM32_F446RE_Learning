@@ -25,7 +25,7 @@ STM32_F446RE_Learning/
 ├── Day04_UART_Decode/       # UART capture with logic analyzer
 ├── Day05_Interrupt/         # ISR design, latency measurement (170ms → <50µs)
 ├── Day06_OLED_SPI/          # SPI protocol + SSD1306 OLED text display driver
-├── Phase2_AttitudeSensing/  # [WIP] IMU/attitude track — SPI signal integrity, I2C+LSM6DS3, sensor fusion, tilt meter
+├── Phase2_AttitudeSensing/  # IMU/attitude track — SPI signal integrity, I2C+LSM6DS3, tilt meter, touch UI, SPI DMA, RTOS
 ├── Phase3_PowerCtrl/        # [Planned] ADC + PWM + PID + PMBus digital power control
 └── docs/waveforms/          # Logic analyzer screenshots
 ```
@@ -42,7 +42,7 @@ STM32_F446RE_Learning/
 | Day 5 | Interrupt (EXTI) | **Reduced latency from 170ms (mechanical bounce) to <50µs (digital loopback)** — verified via logic analyzer |
 | Day 6 | SPI + OLED (SSD1306) | Wrote SSD1306 driver from datasheet — init sequence, framebuffer paging, 5×7 bitmap font rendering over SPI |
 
-### 🔄 Phase 2 — Attitude Sensing System (In Progress)
+### ✅ Phase 2 — Attitude Sensing System (Complete)
 
 | Module | Topic | Status |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ STM32_F446RE_Learning/
 | 05 | Tilt meter + OLED bubble level | ✅ Done — see [Phase2_AttitudeSensing/05_Tilt_Meter](Phase2_AttitudeSensing/05_Tilt_Meter/05_README.md) |
 | 06 | TTP223 touch UI (page switching) | ✅ Done — see [Phase2_AttitudeSensing/06_Touch_UI](Phase2_AttitudeSensing/06_Touch_UI/06_README.md) |
 | 07 | SPI DMA optimization | ✅ Done — see [Phase2_AttitudeSensing/07_SPI_DMA](Phase2_AttitudeSensing/07_SPI_DMA/07_README.md) |
-| 08 | FreeRTOS (multi-task) | ⏳ Planned |
+| 08 | RTOS threads (mbed RTX5 / CMSIS-RTOS2) | ✅ Done — see [Phase2_AttitudeSensing/08_RTOS](Phase2_AttitudeSensing/08_RTOS/08_README.md) |
 
 ### ⏳ Phase 3 — Digital Power Control (Planned)
 
@@ -76,6 +76,7 @@ STM32_F446RE_Learning/
 | Phase 2-05 | Accelerometer-only tilt matched an iPad inclinometer within **1°** on both axes (noise ±0.1°); Roll jitters 2–3° when X is near vertical. The bubble level is drawn in a 64×64 RAM framebuffer and sent as one windowed 512-byte block: **6.33 ms** per OLED refresh, 58 ms loop | Six-orientation test + phyphox comparison + I²C/SPI timing capture (`timing.py`) |
 | Phase 2-06 | Touch-to-redraw latency was set by how the loop waited, not by the ISR: with `sleep_for(50ms)` the median was 30.6 ms (max 56.6 ms); waking the main thread with a thread flag cut it to **14 µs**. A touch during the 8 ms frame still waits for the frame to finish (max 6.0 ms) | Touch pin + SPI capture (`touch_latency.py`), cross-checked with an on-chip `Timer` |
 | Phase 2-07 | Full-frame (1,024-byte) OLED refresh, three ways: per-byte CS **8.57 ms** of CPU time, one CS window with CPU polling **2.05 ms**, register-level DMA (mbed 6.13 has no SPI DMA on STM32) **28 µs**. DMA also removes the gaps between bytes: 1.44 µs/byte, close to the 1.42 µs wire time at 5.63 MHz. Touch to new page fully sent: 8.4 → 2.1 → 1.6 ms | BUSY pin + I²C/SPI/touch capture (`frame_timing.py`), cross-checked with an on-chip `Timer` |
+| Phase 2-08 | Splitting the loop into three RTX5 threads (Display > Sensor > Logger) lets a touch pre-empt the IMU read: touch to new page starting fell from 1.95–3.53 ms to **0.11–0.15 ms**. Stopping the old frame's DMA on a page change removed the remaining wait (up to 1.36 ms → **0.12 ms**). A pre-empted sensor pass takes at most 0.19 ms longer and the 50 ms period holds | Two marker pins + I²C/SPI/touch capture (`rtos_timing.py`); stopped-frame count matches the on-chip counter |
 
 ## 🔗 Detailed Learning Notes
 

@@ -167,4 +167,4 @@ powershell -ExecutionPolicy Bypass -File .\serial-monitor.ps1
 - **← Phase 2-01**：SPI 8 MHz 設定（實際 5.63 MHz）、2-line 模式（MISO 要指定腳位）
 - **← Phase 2-05**：每 byte 8.35 µs 的 OLED 更新時間，原因在這次確認
 - **← Phase 2-06**：觸控換頁與延遲量法；這次多了 BUSY 腳位
-- **→ Phase 2-08**：剩下的忙碌時間主要是 I²C（1.79 ms）和等 IMU 資料，之後用 FreeRTOS 分成不同的 task
+- **→ Phase 2-08**：剩下的忙碌時間主要是 I²C（1.79 ms）和等 IMU 資料，在 2-08 用 RTOS 分成不同的 thread

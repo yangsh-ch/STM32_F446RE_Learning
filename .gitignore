@@ -6,6 +6,7 @@ projectfiles
 !Phase2_AttitudeSensing/04_Sensor_OLED/tools/timing.py
 !Phase2_AttitudeSensing/06_Touch_UI/tools/touch_latency.py
 !Phase2_AttitudeSensing/07_SPI_DMA/tools/frame_timing.py
+!Phase2_AttitudeSensing/08_RTOS/tools/rtos_timing.py
 BUILD
 compile_commands.json
 .clangd
