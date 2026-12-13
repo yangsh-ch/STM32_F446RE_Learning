@@ -30,6 +30,9 @@ void oled_flush();
 // the DMA interrupt wakes it (2-07 spun in a loop), so lower-priority threads run.
 void oled_flush_wait();
 
+// True while a frame is still being sent with DMA
+bool oled_flush_busy();
+
 // Stops a frame that is still being sent (the bytes already sent stay on the OLED;
 // the next frame starts again from the window command). Returns true if one was stopped.
 bool oled_flush_abort();

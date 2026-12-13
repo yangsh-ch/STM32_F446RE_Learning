@@ -23,6 +23,11 @@ FileHandle *mbed::mbed_override_console(int) {
 //   true : stop it at once (oled_flush_abort()), the old page is not needed any more
 static const bool ABORT_OLD_FRAME = true;
 
+// What a new sample does when a frame is still being sent by DMA (right after a page change):
+//   false: Display sleeps until it ends (up to about 1.45 ms); a touch in that time waits too
+//   true : skip this sample and keep its values; the next one comes 50 ms later
+static const bool SKIP_SAMPLE_WHEN_BUSY = true;
+
 // I2C1: mbed takes the pins in (SDA, SCL) order
 static I2C i2c(PB_9, PB_8);
 
@@ -254,7 +259,7 @@ struct LogMsg {
     LogKind kind;
     int page;
     View v;
-    uint32_t n[6];
+    uint32_t n[7];
 };
 static Mail<LogMsg, 16> log_mail;             // Sensor / Display -> Logger
 
@@ -282,12 +287,13 @@ struct Stat {
 
 // ---- Display thread ----
 // Wakes on a touch or a new sample. A page change is drawn first with the last values,
-// then the new sample (if any) is drawn and sent.
+// then the new sample (if any) is drawn and sent, unless SKIP_SAMPLE_WHEN_BUSY skips it.
 static void display_main() {
     View v = {};
     int page = PAGE_TILT;
     Stat flush_stat = {0, 0}, busy_stat = {0, 0};
     int frames = 0;
+    uint32_t skipped = 0;   // samples not drawn because a frame was still being sent
 
     while (true) {
         uint32_t flags = ThisThread::flags_wait_any(TOUCH_FLAG | DATA_FLAG);
@@ -323,6 +329,13 @@ static void display_main() {
             view_mail.free(s);
             got = true;
         }
+        if (got && SKIP_SAMPLE_WHEN_BUSY && oled_flush_busy()) {
+            // The page-change frame is still being sent. Waiting for it here would hold
+            // up a touch that comes in the meantime, so this sample is not drawn; v keeps
+            // its values and the next sample is drawn as usual.
+            skipped++;
+            got = false;
+        }
         if (got) {
             draw_frame(page, v);
             uint32_t t_flush = now_us();
@@ -339,6 +352,7 @@ static void display_main() {
                 m.n[3] = busy_stat.max;
                 m.n[4] = oled_dma_error_count();
                 m.n[5] = oled_dma_abort_count();
+                m.n[6] = skipped;
                 post_log(m);
                 flush_stat = {0, 0};
                 busy_stat = {0, 0};
@@ -464,8 +478,8 @@ static void logger_main() {
                 printf("[UI] read FAIL\r\n");
                 break;
             case LOG_DISPLAY_STATS:
-                printf("[T] display: flush avg %lu max %lu us, busy avg %lu max %lu us, DMA errors %lu, stopped %lu\r\n",
-                       m->n[0], m->n[1], m->n[2], m->n[3], m->n[4], m->n[5]);
+                printf("[T] display: flush avg %lu max %lu us, busy avg %lu max %lu us, DMA errors %lu, stopped %lu, skipped %lu\r\n",
+                       m->n[0], m->n[1], m->n[2], m->n[3], m->n[4], m->n[5], m->n[6]);
                 break;
             case LOG_SENSOR_STATS:
                 printf("[T] sensor: busy avg %lu max %lu us, dropped samples %lu, dropped logs %lu\r\n",
@@ -486,8 +500,9 @@ int main() {
     lsm6ds3_init(i2c);
 
     bool ok = lsm6ds3_configure();
-    printf("\r\n[UI] config %s, 3 threads, page change: %s\r\n", ok ? "OK" : "FAIL",
-           ABORT_OLD_FRAME ? "stop old frame" : "wait for old frame");
+    printf("\r\n[UI] config %s, 3 threads, page change: %s, busy sample: %s\r\n", ok ? "OK" : "FAIL",
+           ABORT_OLD_FRAME ? "stop old frame" : "wait for old frame",
+           SKIP_SAMPLE_WHEN_BUSY ? "skip" : "wait");
     if (!ok) {
         oled_fb_clear();
         oled_fb_draw_string("IMU config FAIL", 0, 0);

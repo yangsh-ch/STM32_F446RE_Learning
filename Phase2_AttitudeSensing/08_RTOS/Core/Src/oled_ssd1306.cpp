@@ -278,6 +278,10 @@ void oled_flush_wait() {
     }
 }
 
+bool oled_flush_busy() {
+    return dma_busy;
+}
+
 bool oled_flush_abort() {
     // Keep the DMA interrupt out while the stream is stopped by hand
     NVIC_DisableIRQ(DMA2_Stream3_IRQn);

@@ -9,6 +9,7 @@
 | 硬體 | 接線與 [Phase 2-07](../07_SPI_DMA/07_README.md) 相同；LA 的 CH1 從 SDA 移到 **PA10（D2）= DISP**，PA8（D7）從 BUSY 改成 **SENSOR** |
 | 程式 | 兩頁 UI、USER 歸零、畫布和 DMA 送法都和 2-07 相同；`lsm6ds3` 沒有修改，`oled_ssd1306` 只留 DMA 送法，加上 `oled_flush_abort()` |
 | 兩種模式 | `08_main.cpp` 的 `ABORT_OLD_FRAME`：`false` 等舊幀送完；**`true` 中止舊幀（repo 裡的版本）** |
+| 資料更新遇到 DMA 還在送 | `SKIP_SAMPLE_WHEN_BUSY`：`false` 等它送完；**`true` 跳過這一筆（repo 裡的版本）** |
 | 輸出 | `printf` 走 ST-LINK 虛擬 COM port，115200 baud；換頁時印 `[UI] page 1 (touch 16) latency 174 us, touched while sensor`，每 20 輪印一次 `[T]` 計時 |
 | 量測 | Saleae Logic 2，24 MS/s，60 秒；CH0 = SCL，**CH1 = DISP（PA10）**，CH2 = SCLK，CH3 = CS，CH4 = MOSI，CH5 = DC，CH6 = TOUCH（PB5），**CH7 = SENSOR（PA8）** |
 
@@ -28,13 +29,13 @@
 
 mbed OS 的核心就是 RTX5，2-06、2-07 的 `flags_wait_any_for` 已經在用它；SPI、I²C、中斷的 driver 也都建立在 mbed 上，換 FreeRTOS 要連開發環境一起換。用到的功能兩邊都有：
 
-| 這次用的（mbed） | FreeRTOS 的對應功能 |
-| --- | --- |
-| `Thread` | Task |
-| Thread flags | Task notification |
-| `Mail` | Queue |
-| `EventFlags` | Event group |
-| `sleep_until` | `vTaskDelayUntil` |
+| mbed | FreeRTOS | 它做什麼 | 這次用在哪 |
+| --- | --- | --- | --- |
+| `Thread` | Task | 一份獨立的工作，有自己的 stack 和優先權；RTOS 每次都讓「準備好、優先權最高」的那個執行 | Display、Sensor、Logger 三個 |
+| Thread flags | Task notification | 直接叫醒**指定的某一個** thread，只傳「有事了」，不帶資料 | 觸控中斷 → 叫醒 Display；Sensor 讀完 → 叫醒 Display |
+| `Mail` | Queue | 在 thread 之間**傳資料**，傳的是一份複本，收的一方沒資料時可以睡著等 | Sensor 把數值傳給 Display 和 Logger |
+| `EventFlags` | Event group | 一組**獨立的旗標**，不屬於任何 thread，誰都可以設、誰都可以等 | DMA 送完的中斷設旗標，等 DMA 的 thread 被叫醒 |
+| `sleep_until` | `vTaskDelayUntil` | 睡到**某個時間點**：下次醒來 ＝ 上次 ＋ 週期，週期不會被工作時間拉長 | Sensor 固定每 50 ms 一輪（2-07 是做完再等 50 ms，所以變 52 ms） |
 
 ### 怎麼中止舊幀
 
@@ -97,12 +98,33 @@ mbed OS 的核心就是 RTX5，2-06、2-07 的 `flags_wait_any_for` 已經在用
 - mbed 的 I²C 用中斷傳（`i2c_api.c` 的 `HAL_I2C_Master_Seq_*_IT`），**傳到一半被插隊不會停**
 - 剛好在**兩筆傳輸之間**被插隊才會停，因為下一筆要等 Sensor 拿回 CPU 才能開始；最多多約 0.19 ms，接近 Display 一輪的時間
 
+### 加跳過之後（中止舊幀＋`SKIP_SAMPLE_WHEN_BUSY`，60 秒，298 下）
+
+| 項目 | 中止舊幀 | ＋跳過 |
+| --- | --- | --- |
+| Display 一輪，最長 | 1.452 ms | **0.190 ms** |
+| 觸控延遲 | 107–258 µs | 107–163 µs |
+
+- 1487 幀 ＝ Sensor 1200 輪 ＋ 觸控 298 下 − 跳過 11 筆，和 UART 的 `skipped 11` 一致；DMA 錯誤 0，沒有花屏
+- 代價：這 11 次，數值晚 50 ms 更新
+
+### RAM 與 stack
+
+| 項目 | 2-07 | 2-08（加跳過前） |
+| --- | --- | --- |
+| Flash | 58,912 B | 65,268 B |
+| 靜態 RAM | 15,192 B | 17,648 B |
+| thread stack（從 heap 配置） | — | 3 × 4,096 B |
+
+- RAM 合計多約 14.7 KB（11%）；stack 最多用到 768 B（19%）
+
 ## 🐛 問題與根因
 
 | # | 現象 | 根因 | 解法 |
 | --- | --- | --- | --- |
 | ① | 燒錄後系統停住，UART 印出 `Assertion failed: (flags == osFlagsErrorTimeout …`，`ThisThread.cpp+112`，`Current Thread: main` | `main()` 最後用 `flags_wait_any(1u << 31)` 一直睡；thread flag 只能用 bit 0–30，bit 31 回傳錯誤，mbed 的 assert 停住整個系統 | 改成 `sensor_thread.join()` |
-| ② | Sensor 一輪 2.00 ms，預期約 1.82 ms | 設 `DATA_FLAG` 的當下，優先權較高的 Display 立刻執行，SENSOR 腳位還沒拉 LOW，Display 的時間也算了進來 | 先拉 LOW，再設 flag；之後 SENSOR HIGH 時看到 DISP，就一定是觸控插隊 |
+| ② | 第一次燒錄 `[T] sensor: busy avg 2001 us` | 設 `DATA_FLAG` 的當下，優先權較高的 Display 立刻執行，SENSOR 腳位還沒拉 LOW，Display 的時間也算了進來 | 先拉 LOW，再設 flag；之後 SENSOR HIGH 時看到 DISP，就一定是觸控插隊 |
+| ③ | 中止舊幀錄檔，Display 一輪最長 1.452 ms | 換頁那一幀還在 DMA 送，緊接的那一輪 `oled_flush()` 睡著等 `DMA_DONE` | 跳過這一筆（`SKIP_SAMPLE_WHEN_BUSY`），降到 0.190 ms |
 
 ## ✅ 結論
 
@@ -110,6 +132,7 @@ mbed OS 的核心就是 RTX5，2-06、2-07 的 `flags_wait_any_for` 已經在用
 - 優先權解決「等這一圈」：讀 IMU 時碰到，1.95–3.53 ms → 112–153 µs
 - 中止舊幀解決「等 DMA」：最久 1363 → 121 µs；換頁時舊畫面已經不用了，所以採用這個模式
 - 代價很小：Sensor 那一輪最多多約 0.19 ms，週期仍是 50 ms，沒有掉資料
+- 換頁後的長一輪已消除（1.45 → 0.19 ms）
 
 ## 📁 檔案結構
 
@@ -127,7 +150,8 @@ Phase2_AttitudeSensing/08_RTOS/
 │   └── rtos_timing.py                 # 從 LA 原始資料算各 thread 時間、插隊影響、觸控延遲
 └── captures/
     ├── 20261210_wait2.sal             # 等舊幀，255 下（用 Logic 2 開啟）
-    └── 20261210_abort.sal             # 中止舊幀，319 下
+    ├── 20261210_abort.sal             # 中止舊幀，319 下
+    └── 20261214_skip.sal              # 中止舊幀＋跳過，298 下
 ```
 
 - 原始資料 CSV 沒有放進 repo；用 Logic 2 開 `.sal` → File → Export Raw Data → CSV 即可重新產生
@@ -160,7 +184,7 @@ powershell -ExecutionPolicy Bypass -File .\build-day-from-portfolio.ps1 -Day Pha
 
 - 要重現等舊幀的模式，把 `08_main.cpp` 的 `ABORT_OLD_FRAME` 改成 `false` 再編譯
 
-**讀取執行結果**：用根目錄的 [`serial-monitor.ps1`](../../serial-monitor.ps1)（115200）；按板子 RESET 後第一行是 `[UI] config OK, 3 threads, page change: stop old frame`。錄 LA 前要先關掉（見 [2-06](../06_Touch_UI/06_README.md) 問題 ①）。
+**讀取執行結果**：用根目錄的 [`serial-monitor.ps1`](../../serial-monitor.ps1)（115200）；按板子 RESET 後第一行是 `[UI] config OK, 3 threads, page change: stop old frame, busy sample: skip`。錄 LA 前要先關掉（見 [2-06](../06_Touch_UI/06_README.md) 問題 ①）。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\serial-monitor.ps1
